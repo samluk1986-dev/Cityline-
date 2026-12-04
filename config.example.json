@@ -1,0 +1,136 @@
+{
+  "browser": {
+    "start_url": "https://www.cityline.com/Events.html",
+    "channel": null,
+    "user_data_dir": "browser_profile",
+    "poll_interval_ms": 1000
+  },
+  "notifications": {
+    "sound_enabled": true,
+    "desktop_popup_enabled": true,
+    "cooldown_seconds": 15,
+    "telegram_bot_token": "",
+    "telegram_chat_id": "",
+    "discord_webhook_url": ""
+  },
+  "stages": {
+    "checkout": {
+      "url_contains": [
+        "checkout",
+        "payment",
+        "pay",
+        "order/confirm"
+      ],
+      "selectors": [
+        "input[name*='card' i]",
+        "iframe[src*='payment' i]",
+        "iframe[src*='cybersource' i]",
+        "iframe[src*='stripe' i]",
+        "#paymentForm"
+      ],
+      "notify_on_enter": true,
+      "message": "已到達付款頁面，自動操作已暫停！請立即人手核對資料並用瀏覽器 Autofill / Apple Pay / Google Pay 完成付款。"
+    },
+    "verification": {
+      "url_contains": [
+        "queue",
+        "waiting",
+        "challenge"
+      ],
+      "selectors": [
+        "iframe[src*='turnstile']",
+        "iframe[src*='recaptcha']",
+        "iframe[src*='hcaptcha']",
+        "[class*='captcha' i]",
+        "[id*='queue' i]"
+      ],
+      "notify_on_enter": true,
+      "message": "偵測到排隊或驗證畫面，程式已暫停點擊，請喺瀏覽器視窗人手完成排隊／驗證。"
+    },
+    "selection": {
+      "url_contains": [
+        "eventdetail",
+        "performance",
+        "buy",
+        "ticket"
+      ],
+      "selectors": [],
+      "notify_on_enter": true,
+      "message": "已進入購票／選票頁面，將會依照已啟用嘅 steps 輔助揀選。"
+    }
+  },
+  "assist_enabled": true,
+  "steps": [
+    {
+      "name": "選擇演出",
+      "enabled": false,
+      "action": "click_by_text",
+      "selectors": [
+        "a",
+        "button"
+      ],
+      "text": "請填入目標演出關鍵字",
+      "when_url_contains": [
+        "Events.html"
+      ],
+      "once": true,
+      "wait_after_ms": 800
+    },
+    {
+      "name": "選擇日期或場次",
+      "enabled": false,
+      "action": "click_by_text",
+      "selectors": [
+        "button",
+        "a",
+        ".performance-item"
+      ],
+      "text": "2026-12-31",
+      "when_url_contains": [
+        "event"
+      ],
+      "once": true,
+      "wait_after_ms": 600
+    },
+    {
+      "name": "選擇票價或區域",
+      "enabled": false,
+      "action": "click_by_text",
+      "selectors": [
+        "button",
+        ".price-zone",
+        "li"
+      ],
+      "text": "HK$980",
+      "when_url_contains": [],
+      "once": true,
+      "wait_after_ms": 500
+    },
+    {
+      "name": "選擇票數",
+      "enabled": false,
+      "action": "select_option",
+      "selectors": [
+        "select.ticket-qty",
+        "select[name*='qty' i]"
+      ],
+      "value": "2",
+      "when_url_contains": [],
+      "once": true,
+      "wait_after_ms": 500
+    },
+    {
+      "name": "前往結帳",
+      "enabled": false,
+      "action": "click_by_text",
+      "selectors": [
+        "button",
+        "input[type='submit']"
+      ],
+      "text": "下一步",
+      "when_url_contains": [],
+      "once": true,
+      "wait_after_ms": 800
+    }
+  ]
+}
