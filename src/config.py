@@ -86,7 +86,7 @@ class StepConfig:
 class QueueRetryConfig:
     """Click the queue page's own Retry button at a safe interval (>= 4 s)."""
 
-    enabled: bool = False
+    enabled: bool = True
     interval_seconds: float = MIN_QUEUE_RETRY_SECONDS
     button_texts: list[str] = field(default_factory=lambda: ["請重試", "Retry"])
     # Text shown while a retry is already in progress; never click these.
@@ -114,6 +114,53 @@ class QueueRetryConfig:
 
 
 @dataclass
+class BasketConfig:
+    """Step 4: Shopping basket (01 購物籃) personal info, delivery, refund & payment method."""
+
+    enabled: bool = True
+    contact_name: str = ""
+    phone_country_code: str = "852"
+    phone_number: str = ""
+    delivery_method: str = ""
+    district: str = ""
+    area: str = ""
+    postal_code: str = ""
+    street: str = ""
+    unit_building: str = ""
+    refund_option: str = "不可退款門票"
+    payment_method: str = ""
+    auto_submit_basket: bool = True
+    auto_confirm_preview: bool = False
+
+
+@dataclass
+class FlowConfig:
+    """Structured 4-step Cityline flow (前往購票 -> 繼續 -> 日期/票價/數量/確定 -> 購物籃)."""
+
+    enabled: bool = False
+    click_buy_button: bool = True
+    buy_button_texts: list[str] = field(
+        default_factory=lambda: ["前往購票", "立即購票", "購票", "Buy Tickets", "Buy Now"]
+    )
+    click_continue_button: bool = True
+    continue_button_texts: list[str] = field(
+        default_factory=lambda: ["繼續", "Continue"]
+    )
+    select_date_enabled: bool = False
+    date_keyword: str = ""
+    time_keyword: str = ""
+    select_price_enabled: bool = True
+    price_keywords: str = ""
+    select_quantity_enabled: bool = True
+    ticket_quantity: str = "2"
+    click_ticket_confirm: bool = True
+    ticket_confirm_texts: list[str] = field(
+        default_factory=lambda: ["確定", "Confirm"]
+    )
+    basket: BasketConfig = field(default_factory=BasketConfig)
+
+
+@dataclass
 class AppConfig:
     """Top-level application configuration."""
 
@@ -123,25 +170,29 @@ class AppConfig:
     assist_enabled: bool = True
     steps: list[StepConfig] = field(default_factory=list)
     queue_retry: QueueRetryConfig = field(default_factory=QueueRetryConfig)
+    flow: FlowConfig = field(default_factory=FlowConfig)
 
 
 def default_stages() -> StagesConfig:
     """Return sensible default stage detection rules."""
     return StagesConfig(
         checkout=StageRule(
-            url_contains=["checkout", "payment", "pay", "order/confirm"],
+            url_contains=["cybersource", "asiapay", "paydollar", "stripe", "mpgs", "order/receipt"],
             selectors=[
-                "input[name*='card' i]",
+                "input[autocomplete='cc-number']",
+                "input[name*='cardnumber' i]",
+                "input[name*='card_number' i]",
                 "iframe[src*='payment' i]",
                 "iframe[src*='cybersource' i]",
+                "iframe[src*='asiapay' i]",
                 "iframe[src*='stripe' i]",
                 "#paymentForm",
             ],
             notify_on_enter=True,
-            message="已到達付款頁面，自動操作已暫停！請立即人手核對資料並用瀏覽器 Autofill / Apple Pay / Google Pay 完成付款。",
+            message="已到達付款頁面，自動點擊已暫停！請核對金額並完成付款／銀行 OTP 驗證。",
         ),
         verification=StageRule(
-            url_contains=["queue", "waiting", "challenge"],
+            url_contains=["queue", "waiting", "challenge", "msg.cityline.com"],
             selectors=[
                 "iframe[src*='turnstile']",
                 "iframe[src*='recaptcha']",
@@ -150,81 +201,32 @@ def default_stages() -> StagesConfig:
                 "[id*='queue' i]",
             ],
             notify_on_enter=True,
-            message="偵測到排隊或驗證畫面，程式已暫停點擊，請等官方頁面自然排隊或人手完成驗證。",
+            message="偵測到排隊或驗證畫面，將會按設定等候／重試；如出現驗證碼請人手完成。",
         ),
         selection=StageRule(
-            url_contains=["eventdetail", "performance", "buy", "ticket"],
+            url_contains=["cityline.com", "event", "performance", "buy", "ticket"],
             selectors=[],
             notify_on_enter=True,
-            message="已進入購票／選票頁面，將會依照已啟用嘅步驟輔助揀選。",
+            message="已進入購票流程頁面，將會依照設定逐步輔助。",
         ),
     )
 
 
 def default_steps() -> list[StepConfig]:
-    """Return disabled starter template steps so users can easily fill in keywords."""
-    return [
-        StepConfig(
-            name="選擇演出",
-            enabled=False,
-            action="click_by_text",
-            selectors=["a", "button"],
-            text="請填入目標演出關鍵字",
-            when_url_contains=["Events.html"],
-            once=True,
-            wait_after_ms=800,
-        ),
-        StepConfig(
-            name="選擇日期或場次",
-            enabled=False,
-            action="click_by_text",
-            selectors=["button", "a", ".performance-item"],
-            text="2026-12-31",
-            when_url_contains=["event"],
-            once=True,
-            wait_after_ms=600,
-        ),
-        StepConfig(
-            name="選擇票價或區域",
-            enabled=False,
-            action="click_by_text",
-            selectors=["button", ".price-zone", "li"],
-            text="HK$980",
-            when_url_contains=[],
-            once=True,
-            wait_after_ms=500,
-        ),
-        StepConfig(
-            name="選擇票數",
-            enabled=False,
-            action="select_option",
-            selectors=["select.ticket-qty", "select[name*='qty' i]", "select"],
-            value="2",
-            when_url_contains=[],
-            once=True,
-            wait_after_ms=500,
-        ),
-        StepConfig(
-            name="前往結帳",
-            enabled=False,
-            action="click_by_text",
-            selectors=["button", "input[type='submit']"],
-            text="下一步",
-            when_url_contains=[],
-            once=True,
-            wait_after_ms=800,
-        ),
-    ]
+    """Return disabled starter template steps for custom advanced rules."""
+    return []
 
 
 def default_config() -> AppConfig:
-    """Create a fresh default configuration."""
+    """Create a fresh default configuration with the 4-step Cityline flow enabled."""
     return AppConfig(
         browser=BrowserConfig(),
         notifications=NotificationConfig(),
         stages=default_stages(),
         assist_enabled=True,
         steps=default_steps(),
+        queue_retry=QueueRetryConfig(enabled=True),
+        flow=FlowConfig(enabled=True),
     )
 
 
@@ -312,6 +314,81 @@ def _parse_step(raw: Any, index: int) -> StepConfig:
     )
 
 
+def _parse_flow(raw: Any) -> FlowConfig:
+    if raw is None:
+        return FlowConfig(enabled=False)
+    data = _ensure_dict(raw, "flow")
+    defaults = FlowConfig()
+    b_raw = _ensure_dict(data.get("basket"), "flow.basket")
+    b_def = BasketConfig()
+    basket = BasketConfig(
+        enabled=bool(b_raw.get("enabled", b_def.enabled)),
+        contact_name=str(b_raw.get("contact_name", b_def.contact_name)).strip(),
+        phone_country_code=str(
+            b_raw.get("phone_country_code", b_def.phone_country_code)
+        ).strip(),
+        phone_number=str(b_raw.get("phone_number", b_def.phone_number)).strip(),
+        delivery_method=str(b_raw.get("delivery_method", b_def.delivery_method)).strip(),
+        district=str(b_raw.get("district", b_def.district)).strip(),
+        area=str(b_raw.get("area", b_def.area)).strip(),
+        postal_code=str(b_raw.get("postal_code", b_def.postal_code)).strip(),
+        street=str(b_raw.get("street", b_def.street)).strip(),
+        unit_building=str(b_raw.get("unit_building", b_def.unit_building)).strip(),
+        refund_option=str(b_raw.get("refund_option", b_def.refund_option)).strip(),
+        payment_method=str(b_raw.get("payment_method", b_def.payment_method)).strip(),
+        auto_submit_basket=bool(
+            b_raw.get("auto_submit_basket", b_def.auto_submit_basket)
+        ),
+        auto_confirm_preview=bool(
+            b_raw.get("auto_confirm_preview", b_def.auto_confirm_preview)
+        ),
+    )
+
+    qty = str(data.get("ticket_quantity", defaults.ticket_quantity)).strip()
+    select_qty_enabled = bool(
+        data.get("select_quantity_enabled", defaults.select_quantity_enabled)
+    )
+    if select_qty_enabled and (not qty.isdigit() or int(qty) < 1):
+        raise ValueError("flow.ticket_quantity（門票數目）必須為 >= 1 的整數。")
+
+    return FlowConfig(
+        enabled=bool(data.get("enabled", True)),
+        click_buy_button=bool(
+            data.get("click_buy_button", defaults.click_buy_button)
+        ),
+        buy_button_texts=_ensure_str_list(
+            data.get("buy_button_texts", defaults.buy_button_texts),
+            "flow.buy_button_texts",
+        ),
+        click_continue_button=bool(
+            data.get("click_continue_button", defaults.click_continue_button)
+        ),
+        continue_button_texts=_ensure_str_list(
+            data.get("continue_button_texts", defaults.continue_button_texts),
+            "flow.continue_button_texts",
+        ),
+        select_date_enabled=bool(
+            data.get("select_date_enabled", defaults.select_date_enabled)
+        ),
+        date_keyword=str(data.get("date_keyword", defaults.date_keyword)).strip(),
+        time_keyword=str(data.get("time_keyword", defaults.time_keyword)).strip(),
+        select_price_enabled=bool(
+            data.get("select_price_enabled", defaults.select_price_enabled)
+        ),
+        price_keywords=str(data.get("price_keywords", defaults.price_keywords)).strip(),
+        select_quantity_enabled=select_qty_enabled,
+        ticket_quantity=qty or "1",
+        click_ticket_confirm=bool(
+            data.get("click_ticket_confirm", defaults.click_ticket_confirm)
+        ),
+        ticket_confirm_texts=_ensure_str_list(
+            data.get("ticket_confirm_texts", defaults.ticket_confirm_texts),
+            "flow.ticket_confirm_texts",
+        ),
+        basket=basket,
+    )
+
+
 def config_to_dict(config: AppConfig) -> dict[str, Any]:
     """Convert an AppConfig instance into a clean JSON-serializable dict."""
     def _stage_dict(rule: StageRule) -> dict[str, Any]:
@@ -343,6 +420,9 @@ def config_to_dict(config: AppConfig) -> dict[str, Any]:
             item["message"] = step.message
         steps_list.append(item)
 
+    f = config.flow
+    b = f.basket
+
     return {
         "browser": {
             "start_url": config.browser.start_url,
@@ -372,6 +452,38 @@ def config_to_dict(config: AppConfig) -> dict[str, Any]:
             "exclude_texts": list(config.queue_retry.exclude_texts),
             "button_selectors": list(config.queue_retry.button_selectors),
             "queue_page_selectors": list(config.queue_retry.queue_page_selectors),
+        },
+        "flow": {
+            "enabled": bool(f.enabled),
+            "click_buy_button": bool(f.click_buy_button),
+            "buy_button_texts": list(f.buy_button_texts),
+            "click_continue_button": bool(f.click_continue_button),
+            "continue_button_texts": list(f.continue_button_texts),
+            "select_date_enabled": bool(f.select_date_enabled),
+            "date_keyword": f.date_keyword,
+            "time_keyword": f.time_keyword,
+            "select_price_enabled": bool(f.select_price_enabled),
+            "price_keywords": f.price_keywords,
+            "select_quantity_enabled": bool(f.select_quantity_enabled),
+            "ticket_quantity": f.ticket_quantity,
+            "click_ticket_confirm": bool(f.click_ticket_confirm),
+            "ticket_confirm_texts": list(f.ticket_confirm_texts),
+            "basket": {
+                "enabled": bool(b.enabled),
+                "contact_name": b.contact_name,
+                "phone_country_code": b.phone_country_code,
+                "phone_number": b.phone_number,
+                "delivery_method": b.delivery_method,
+                "district": b.district,
+                "area": b.area,
+                "postal_code": b.postal_code,
+                "street": b.street,
+                "unit_building": b.unit_building,
+                "refund_option": b.refund_option,
+                "payment_method": b.payment_method,
+                "auto_submit_basket": bool(b.auto_submit_basket),
+                "auto_confirm_preview": bool(b.auto_confirm_preview),
+            },
         },
     }
 
@@ -440,7 +552,7 @@ def load_config_from_dict(raw_data: Any) -> AppConfig:
     steps = [_parse_step(item, idx) for idx, item in enumerate(steps_raw)]
 
     qr_raw = _ensure_dict(root.get("queue_retry"), "queue_retry")
-    qr_default = QueueRetryConfig()
+    qr_default = QueueRetryConfig(enabled=False)
     interval = qr_raw.get("interval_seconds", qr_default.interval_seconds)
     if (
         isinstance(interval, bool)
@@ -472,6 +584,8 @@ def load_config_from_dict(raw_data: Any) -> AppConfig:
     if queue_retry.enabled and not queue_retry.button_texts:
         raise ValueError("queue_retry.button_texts 不能為空。")
 
+    flow = _parse_flow(root.get("flow"))
+
     return AppConfig(
         browser=browser,
         notifications=notifications,
@@ -479,6 +593,7 @@ def load_config_from_dict(raw_data: Any) -> AppConfig:
         assist_enabled=bool(root.get("assist_enabled", True)),
         steps=steps,
         queue_retry=queue_retry,
+        flow=flow,
     )
 
 

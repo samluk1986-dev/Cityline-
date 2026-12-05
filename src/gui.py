@@ -1,4 +1,4 @@
-"""Tkinter desktop GUI for the Cityline human-in-the-loop ticket assistant."""
+"""Tkinter desktop GUI for the Cityline 4-step human-in-the-loop ticket assistant."""
 
 from __future__ import annotations
 
@@ -7,7 +7,6 @@ import queue
 import threading
 import traceback
 import tkinter as tk
-from pathlib import Path
 from tkinter import messagebox, scrolledtext, ttk
 from typing import Optional
 
@@ -16,13 +15,12 @@ from src.card import CardInfo, luhn_valid
 from src.config import (
     MIN_QUEUE_RETRY_SECONDS,
     AppConfig,
-    StepConfig,
     default_config,
-    default_steps,
     get_app_base_dir,
     load_config,
     save_config,
 )
+from src.flow import PAYMENT_METHOD_TOKENS
 from src.notifier import Notifier
 
 CONFIG_FILENAME = "config.json"
@@ -33,27 +31,28 @@ BROWSER_CHOICES = {
     "Google Chrome": "chrome",
 }
 
-# (step name, field label, hint, field kind) — field kind: "text" uses step.text, "value" uses step.value
-SIMPLE_STEPS = [
-    ("選擇演出", "演出名稱關鍵字", "例如：MIRROR、張學友", "text"),
-    ("選擇日期或場次", "日期／場次關鍵字", "例如：2026-12-31 或 20:00", "text"),
-    ("選擇票價或區域", "票價／區域關鍵字", "例如：HK$980 或 A區", "text"),
-    ("選擇票數", "票數", "例如：2", "value"),
-    ("前往結帳", "下一步按鈕文字", "例如：下一步、確認、Continue", "text"),
+REFUND_CHOICES = [
+    "不可退款門票",
+    "可退款門票",
+    "唔自動揀",
 ]
+
+PAYMENT_CHOICES = ["唔自動揀"] + list(PAYMENT_METHOD_TOKENS.keys())
 
 
 class AssistantGUI:
-    """Main application window."""
+    """Main application window matching Cityline's 4-step flow."""
 
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
         self.root.title("Cityline 半自動購票輔助工具")
-        self.root.geometry("800x780")
-        self.root.minsize(700, 680)
+        self.root.geometry("820x780")
+        self.root.minsize(740, 680)
 
         self.config_path = get_app_base_dir() / CONFIG_FILENAME
         self.config = self._load_or_create_config()
+        # Ensure the GUI always uses the structured 4-step flow
+        self.config.flow.enabled = True
 
         self.log_queue: "queue.Queue[str]" = queue.Queue()
         self.worker: Optional[threading.Thread] = None
@@ -83,14 +82,6 @@ class AssistantGUI:
             pass
         return cfg
 
-    def _find_step(self, name: str) -> StepConfig:
-        for step in self.config.steps:
-            if step.name == name:
-                return step
-        template = next(s for s in default_steps() if s.name == name)
-        self.config.steps.append(template)
-        return template
-
     # ----------------------------------------------------------------- widgets
     def _build_widgets(self) -> None:
         style = ttk.Style()
@@ -98,72 +89,126 @@ class AssistantGUI:
             style.theme_use("vista")
         except tk.TclError:
             pass
-        style.configure("Hint.TLabel", foreground="#777777")
+        style.configure("Hint.TLabel", foreground="#666666")
+        style.configure("Section.TLabel", font=("Microsoft JhengHei UI", 9, "bold"))
         style.configure("Big.TButton", padding=(10, 6))
 
         notebook = ttk.Notebook(self.root)
         notebook.pack(fill="both", expand=True, padx=10, pady=(10, 4))
 
-        # --- Tab 1: ticket selection
-        tab_ticket = ttk.Frame(notebook, padding=12)
-        notebook.add(tab_ticket, text="1. 揀票設定")
+        # ==================== Tab 1: Steps 1-3 + Queue ====================
+        tab_flow = ttk.Frame(notebook, padding=12)
+        notebook.add(tab_flow, text="1. 活動與選票 (步驟 1–3)")
 
-        ttk.Label(tab_ticket, text="活動／起始網址：").grid(row=0, column=0, sticky="w")
+        ttk.Label(tab_flow, text="貼上活動連結：").grid(row=0, column=0, sticky="w")
         self.var_url = tk.StringVar()
-        ttk.Entry(tab_ticket, textvariable=self.var_url, width=70).grid(
-            row=0, column=1, columnspan=2, sticky="we", pady=4
+        ttk.Entry(tab_flow, textvariable=self.var_url, width=70).grid(
+            row=0, column=1, columnspan=2, sticky="we", pady=3
         )
 
-        ttk.Label(tab_ticket, text="使用瀏覽器：").grid(row=1, column=0, sticky="w")
+        ttk.Label(tab_flow, text="使用瀏覽器：").grid(row=1, column=0, sticky="w")
         self.var_browser = tk.StringVar()
         ttk.Combobox(
-            tab_ticket,
+            tab_flow,
             textvariable=self.var_browser,
             values=list(BROWSER_CHOICES.keys()),
             state="readonly",
             width=28,
-        ).grid(row=1, column=1, sticky="w", pady=4)
+        ).grid(row=1, column=1, sticky="w", pady=3)
 
-        ttk.Separator(tab_ticket).grid(row=2, column=0, columnspan=3, sticky="we", pady=10)
+        ttk.Separator(tab_flow).grid(row=2, column=0, columnspan=3, sticky="we", pady=8)
+        ttk.Label(tab_flow, text="步驟 1 & 2：進入購票頁", style="Section.TLabel").grid(
+            row=3, column=0, columnspan=3, sticky="w", pady=(0, 4)
+        )
+
+        self.var_step1_buy = tk.BooleanVar()
+        ttk.Checkbutton(
+            tab_flow,
+            text="1) 自動按「前往購票」（開新分頁會自動跟進）",
+            variable=self.var_step1_buy,
+        ).grid(row=4, column=0, columnspan=3, sticky="w", pady=2)
+
+        self.var_step2_continue = tk.BooleanVar()
+        ttk.Checkbutton(
+            tab_flow,
+            text="2) 自動按「繼續」",
+            variable=self.var_step2_continue,
+        ).grid(row=5, column=0, columnspan=3, sticky="w", pady=2)
+
+        ttk.Separator(tab_flow).grid(row=6, column=0, columnspan=3, sticky="we", pady=8)
         ttk.Label(
-            tab_ticket,
-            text="勾選要自動輔助嘅步驟，並填入網頁上顯示嘅文字（唔使完全一樣，包含即可）：",
-        ).grid(row=3, column=0, columnspan=3, sticky="w", pady=(0, 6))
+            tab_flow,
+            text="步驟 3：選擇日期、時間 → 票價 → 門票數目 → 按「確定」",
+            style="Section.TLabel",
+        ).grid(row=7, column=0, columnspan=3, sticky="w", pady=(0, 4))
 
-        self.step_vars: dict[str, tuple[tk.BooleanVar, tk.StringVar]] = {}
-        for idx, (name, label, hint, _kind) in enumerate(SIMPLE_STEPS):
-            row = 4 + idx
-            en_var = tk.BooleanVar()
-            txt_var = tk.StringVar()
-            ttk.Checkbutton(tab_ticket, text=label, variable=en_var).grid(
-                row=row, column=0, sticky="w", pady=3
-            )
-            ttk.Entry(tab_ticket, textvariable=txt_var, width=36).grid(
-                row=row, column=1, sticky="we", pady=3
-            )
-            ttk.Label(tab_ticket, text=hint, style="Hint.TLabel").grid(
-                row=row, column=2, sticky="w", padx=6
-            )
-            self.step_vars[name] = (en_var, txt_var)
-
+        # Date & Time
+        self.var_date_enabled = tk.BooleanVar()
+        self.var_date_kw = tk.StringVar()
+        self.var_time_kw = tk.StringVar()
+        ttk.Checkbutton(
+            tab_flow, text="選擇日期／時間：", variable=self.var_date_enabled
+        ).grid(row=8, column=0, sticky="w", pady=3)
+        dt_frame = ttk.Frame(tab_flow)
+        dt_frame.grid(row=8, column=1, sticky="we", pady=3)
+        ttk.Label(dt_frame, text="日期").pack(side="left")
+        ttk.Entry(dt_frame, textvariable=self.var_date_kw, width=14).pack(
+            side="left", padx=(4, 10)
+        )
+        ttk.Label(dt_frame, text="時間").pack(side="left")
+        ttk.Entry(dt_frame, textvariable=self.var_time_kw, width=10).pack(
+            side="left", padx=4
+        )
         ttk.Label(
-            tab_ticket,
-            text=(
-                "※ 排隊／驗證畫面及付款頁面，程式會自動停手，由你親自處理。\n"
-                "※ 付款請用瀏覽器自動填表或 Apple Pay / Google Pay，本程式唔會儲存信用卡資料。"
-            ),
+            tab_flow,
+            text="例如：2026-12-27 / 17:00（得一場可唔勾）",
             style="Hint.TLabel",
-            justify="left",
-        ).grid(row=10, column=0, columnspan=3, sticky="w", pady=(14, 0))
-        tab_ticket.columnconfigure(1, weight=1)
+        ).grid(row=8, column=2, sticky="w", padx=6)
 
-        ttk.Separator(tab_ticket).grid(row=11, column=0, columnspan=3, sticky="we", pady=10)
-        retry_row = ttk.Frame(tab_ticket)
-        retry_row.grid(row=12, column=0, columnspan=3, sticky="w")
+        # Price / Zone
+        self.var_price_enabled = tk.BooleanVar()
+        self.var_price_kw = tk.StringVar()
+        ttk.Checkbutton(
+            tab_flow, text="選擇票價／區域：", variable=self.var_price_enabled
+        ).grid(row=9, column=0, sticky="w", pady=3)
+        ttk.Entry(tab_flow, textvariable=self.var_price_kw, width=32).grid(
+            row=9, column=1, sticky="we", pady=3
+        )
+        ttk.Label(
+            tab_flow,
+            text="可用 / 填候補，例如：1480 / 1180 / 780（自動跳過售罄）",
+            style="Hint.TLabel",
+        ).grid(row=9, column=2, sticky="w", padx=6)
+
+        # Quantity
+        self.var_qty_enabled = tk.BooleanVar()
+        self.var_qty = tk.StringVar()
+        ttk.Checkbutton(
+            tab_flow, text="選擇門票數目：", variable=self.var_qty_enabled
+        ).grid(row=10, column=0, sticky="w", pady=3)
+        ttk.Spinbox(
+            tab_flow, from_=1, to=10, increment=1, width=6, textvariable=self.var_qty
+        ).grid(row=10, column=1, sticky="w", pady=3)
+        ttk.Label(tab_flow, text="張（揀好數目後先會按確定）", style="Hint.TLabel").grid(
+            row=10, column=2, sticky="w", padx=6
+        )
+
+        # Ticket confirm
+        self.var_ticket_confirm = tk.BooleanVar()
+        ttk.Checkbutton(
+            tab_flow, text="選好票價及數目後，自動按「確定」", variable=self.var_ticket_confirm
+        ).grid(row=11, column=0, columnspan=3, sticky="w", pady=3)
+
+        # Queue retry
+        ttk.Separator(tab_flow).grid(row=12, column=0, columnspan=3, sticky="we", pady=8)
+        retry_row = ttk.Frame(tab_flow)
+        retry_row.grid(row=13, column=0, columnspan=3, sticky="w")
         self.var_retry_enabled = tk.BooleanVar()
         self.var_retry_seconds = tk.StringVar()
         ttk.Checkbutton(
-            retry_row, text="排隊頁自動撳「重試」，每", variable=self.var_retry_enabled
+            retry_row,
+            text="中途遇到排隊頁時，自動撳「重試」，每",
+            variable=self.var_retry_enabled,
         ).pack(side="left")
         ttk.Spinbox(
             retry_row,
@@ -175,18 +220,133 @@ class AssistantGUI:
         ).pack(side="left", padx=4)
         ttk.Label(retry_row, text="秒一次").pack(side="left")
         ttk.Label(
-            tab_ticket,
-            text=(
-                "Cityline 講明短過 3 秒不斷重試有機會被封鎖，所以最少 4 秒。\n"
-                "只會撳頁面上嘅重試掛（唔會刷新頁面）；見到驗證碼會停手。"
-            ),
+            tab_flow,
+            text="※ Cityline 講明短過 3 秒有機會被封鎖，所以最少 4 秒；只撳重試掣唔刷頁，見到驗證碼自動停手。",
             style="Hint.TLabel",
-            justify="left",
-        ).grid(row=13, column=0, columnspan=3, sticky="w", pady=(4, 0))
+        ).grid(row=14, column=0, columnspan=3, sticky="w", pady=(3, 0))
+        tab_flow.columnconfigure(1, weight=1)
 
-        # --- Tab 2: notifications
+        # ==================== Tab 2: Step 4 Basket ====================
+        tab_basket = ttk.Frame(notebook, padding=12)
+        notebook.add(tab_basket, text="2. 個人資料與付款 (步驟 4)")
+
+        self.var_basket_enabled = tk.BooleanVar()
+        ttk.Checkbutton(
+            tab_basket,
+            text="4) 到達「01 購物籃」時，自動填寫個人資料、取票地址及揀選付款方式",
+            variable=self.var_basket_enabled,
+        ).grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, 6))
+
+        ttk.Label(tab_basket, text="個人資料（只填網頁空白欄）", style="Section.TLabel").grid(
+            row=1, column=0, columnspan=3, sticky="w", pady=(2, 4)
+        )
+
+        self.var_name = tk.StringVar()
+        ttk.Label(tab_basket, text="姓名（選填）：").grid(row=2, column=0, sticky="w", pady=2)
+        ttk.Entry(tab_basket, textvariable=self.var_name, width=30).grid(
+            row=2, column=1, sticky="we", pady=2
+        )
+        ttk.Label(tab_basket, text="登入後網頁通常已自動填好", style="Hint.TLabel").grid(
+            row=2, column=2, sticky="w", padx=6
+        )
+
+        self.var_phone_code = tk.StringVar()
+        self.var_phone = tk.StringVar()
+        ttk.Label(tab_basket, text="聯絡電話號碼 *：").grid(row=3, column=0, sticky="w", pady=2)
+        ph_frame = ttk.Frame(tab_basket)
+        ph_frame.grid(row=3, column=1, sticky="we", pady=2)
+        ttk.Entry(ph_frame, textvariable=self.var_phone_code, width=6).pack(side="left")
+        ttk.Label(ph_frame, text=" - ").pack(side="left")
+        ttk.Entry(ph_frame, textvariable=self.var_phone, width=22).pack(
+            side="left", fill="x", expand=True
+        )
+        ttk.Label(tab_basket, text="例如：852 - 91234567", style="Hint.TLabel").grid(
+            row=3, column=2, sticky="w", padx=6
+        )
+
+        ttk.Separator(tab_basket).grid(row=4, column=0, columnspan=3, sticky="we", pady=7)
+        ttk.Label(
+            tab_basket, text="取票方法與地址（如網頁要求快遞地址先會填入）", style="Section.TLabel"
+        ).grid(row=5, column=0, columnspan=3, sticky="w", pady=(0, 4))
+
+        self.var_delivery = tk.StringVar()
+        ttk.Label(tab_basket, text="取票方法關鍵字：").grid(row=6, column=0, sticky="w", pady=2)
+        ttk.Entry(tab_basket, textvariable=self.var_delivery, width=30).grid(
+            row=6, column=1, sticky="we", pady=2
+        )
+        ttk.Label(tab_basket, text="留空維持網頁預設；可填 快遞 / 電子 / 自助", style="Hint.TLabel").grid(
+            row=6, column=2, sticky="w", padx=6
+        )
+
+        self.var_district = tk.StringVar()
+        self.var_area = tk.StringVar()
+        self.var_postal = tk.StringVar()
+        self.var_street = tk.StringVar()
+        self.var_building = tk.StringVar()
+
+        addr_rows = [
+            ("地區：", self.var_district, "例如：九龍 / 香港島 / 新界"),
+            ("區域：", self.var_area, "例如：旺角 / 灣仔"),
+            ("街道：", self.var_street, "例如：彌敦道 123 號"),
+            ("室 / 樓 / 大廈：", self.var_building, "例如：10樓 A室 XX大廈"),
+            ("郵遞區號（可選）：", self.var_postal, "香港地址可留空或填 000000"),
+        ]
+        for idx, (lbl, var, hint) in enumerate(addr_rows, start=7):
+            ttk.Label(tab_basket, text=lbl).grid(row=idx, column=0, sticky="w", pady=2)
+            ttk.Entry(tab_basket, textvariable=var, width=30).grid(
+                row=idx, column=1, sticky="we", pady=2
+            )
+            ttk.Label(tab_basket, text=hint, style="Hint.TLabel").grid(
+                row=idx, column=2, sticky="w", padx=6
+            )
+
+        ttk.Separator(tab_basket).grid(row=12, column=0, columnspan=3, sticky="we", pady=7)
+        ttk.Label(tab_basket, text="退款選項與付款方式", style="Section.TLabel").grid(
+            row=13, column=0, columnspan=3, sticky="w", pady=(0, 4)
+        )
+
+        self.var_refund = tk.StringVar()
+        ttk.Label(tab_basket, text="門票退款選項：").grid(row=14, column=0, sticky="w", pady=2)
+        ttk.Combobox(
+            tab_basket,
+            textvariable=self.var_refund,
+            values=REFUND_CHOICES,
+            state="readonly",
+            width=26,
+        ).grid(row=14, column=1, sticky="w", pady=2)
+
+        self.var_payment = tk.StringVar()
+        ttk.Label(tab_basket, text="付款方式：").grid(row=15, column=0, sticky="w", pady=2)
+        ttk.Combobox(
+            tab_basket,
+            textvariable=self.var_payment,
+            values=PAYMENT_CHOICES,
+            state="readonly",
+            width=26,
+        ).grid(row=15, column=1, sticky="w", pady=2)
+        ttk.Label(
+            tab_basket, text="信用卡請撳下面「💳 卡資料」預填", style="Hint.TLabel"
+        ).grid(row=15, column=2, sticky="w", padx=6)
+
+        self.var_auto_submit_basket = tk.BooleanVar()
+        ttk.Checkbutton(
+            tab_basket,
+            text="填妥購物籃資料後，自動勾選條款並按「確定」",
+            variable=self.var_auto_submit_basket,
+        ).grid(row=16, column=0, columnspan=3, sticky="w", pady=(6, 2))
+
+        self.var_auto_confirm_preview = tk.BooleanVar()
+        ttk.Checkbutton(
+            tab_basket,
+            text="若有「02 交易預覽」頁（未出現卡欄前），亦自動按「確定」跳去付款頁",
+            variable=self.var_auto_confirm_preview,
+        ).grid(row=17, column=0, columnspan=3, sticky="w", pady=2)
+
+        tab_basket.columnconfigure(1, weight=1)
+
+        # ==================== Tab 3: Notifications ====================
         tab_notify = ttk.Frame(notebook, padding=12)
-        notebook.add(tab_notify, text="2. 通知設定")
+        notebook.add(tab_notify, text="3. 通知設定")
 
         self.var_sound = tk.BooleanVar()
         self.var_popup = tk.BooleanVar()
@@ -226,7 +386,7 @@ class AssistantGUI:
         ).grid(row=6, column=0, columnspan=2, sticky="w", pady=(10, 0))
         tab_notify.columnconfigure(1, weight=1)
 
-        # --- Buttons
+        # ==================== Control Bar & Log ====================
         btn_bar = ttk.Frame(self.root, padding=(10, 4))
         btn_bar.pack(fill="x")
         ttk.Button(btn_bar, text="💾 儲存設定", command=self._on_save).pack(side="left", padx=3)
@@ -262,10 +422,11 @@ class AssistantGUI:
         )
 
         self.log_box = scrolledtext.ScrolledText(
-            self.root, height=11, state="disabled", font=("Microsoft JhengHei UI", 9)
+            self.root, height=10, state="disabled", font=("Microsoft JhengHei UI", 9)
         )
         self.log_box.pack(fill="both", expand=False, padx=10, pady=(4, 10))
 
+    # -------------------------------------------------------- load / collect
     def _populate_from_config(self) -> None:
         cfg = self.config
         self.var_url.set(cfg.browser.start_url)
@@ -275,19 +436,39 @@ class AssistantGUI:
         )
         self.var_browser.set(browser_label)
 
-        for name, _label, _hint, kind in SIMPLE_STEPS:
-            step = self._find_step(name)
-            en_var, txt_var = self.step_vars[name]
-            en_var.set(step.enabled)
-            current = step.value if kind == "value" else step.text
-            if current and current.startswith("請填入"):
-                current = ""
-            txt_var.set(current or "")
+        f = cfg.flow
+        self.var_step1_buy.set(f.click_buy_button)
+        self.var_step2_continue.set(f.click_continue_button)
+        self.var_date_enabled.set(f.select_date_enabled)
+        self.var_date_kw.set(f.date_keyword)
+        self.var_time_kw.set(f.time_keyword)
+        self.var_price_enabled.set(f.select_price_enabled)
+        self.var_price_kw.set(f.price_keywords)
+        self.var_qty_enabled.set(f.select_quantity_enabled)
+        self.var_qty.set(f.ticket_quantity or "2")
+        self.var_ticket_confirm.set(f.click_ticket_confirm)
+
+        self.var_retry_enabled.set(cfg.queue_retry.enabled)
+        self.var_retry_seconds.set(f"{cfg.queue_retry.interval_seconds:g}")
+
+        b = f.basket
+        self.var_basket_enabled.set(b.enabled)
+        self.var_name.set(b.contact_name)
+        self.var_phone_code.set(b.phone_country_code or "852")
+        self.var_phone.set(b.phone_number)
+        self.var_delivery.set(b.delivery_method)
+        self.var_district.set(b.district)
+        self.var_area.set(b.area)
+        self.var_postal.set(b.postal_code)
+        self.var_street.set(b.street)
+        self.var_building.set(b.unit_building)
+        self.var_refund.set(b.refund_option if b.refund_option in REFUND_CHOICES else "不可退款門票")
+        self.var_payment.set(b.payment_method if b.payment_method in PAYMENT_CHOICES else "唔自動揀")
+        self.var_auto_submit_basket.set(b.auto_submit_basket)
+        self.var_auto_confirm_preview.set(b.auto_confirm_preview)
 
         n = cfg.notifications
         self.var_sound.set(n.sound_enabled)
-        self.var_retry_enabled.set(cfg.queue_retry.enabled)
-        self.var_retry_seconds.set(f"{cfg.queue_retry.interval_seconds:g}")
         self.var_popup.set(n.desktop_popup_enabled)
         self.var_tg_token.set(n.telegram_bot_token)
         self.var_tg_chat.set(n.telegram_chat_id)
@@ -296,38 +477,15 @@ class AssistantGUI:
     def _collect_into_config(self) -> bool:
         url = self.var_url.get().strip()
         if not url:
-            messagebox.showerror("缺少網址", "請填入活動／起始網址。")
+            messagebox.showerror("缺少網址", "請貼上活動連結。")
             return False
         if not url.lower().startswith(("http://", "https://")):
             url = "https://" + url
 
-        cfg = self.config
-        cfg.browser.start_url = url
-        cfg.browser.channel = BROWSER_CHOICES.get(self.var_browser.get())
-
-        for name, label, _hint, kind in SIMPLE_STEPS:
-            step = self._find_step(name)
-            en_var, txt_var = self.step_vars[name]
-            text = txt_var.get().strip()
-            if en_var.get() and not text:
-                messagebox.showerror("資料未填", f"已勾選「{label}」，請填入內容或取消勾選。")
-                return False
-            step.enabled = bool(en_var.get())
-            if kind == "value":
-                step.value = text or None
-            else:
-                step.text = text or None
-            # Only first step is restricted to the events listing page; others apply anywhere.
-            if name != "選擇演出":
-                step.when_url_contains = []
-
-        n = cfg.notifications
-        n.sound_enabled = self.var_sound.get()
-
         try:
             seconds = float(self.var_retry_seconds.get().strip())
         except ValueError:
-            messagebox.showerror("重試間隔無效", "請喺重試間隔填數字，例如 4。")
+            messagebox.showerror("重試間隔無效", "請喺排隊重試間隔填數字，例如 4。")
             return False
         if seconds < MIN_QUEUE_RETRY_SECONDS:
             messagebox.showerror(
@@ -335,8 +493,51 @@ class AssistantGUI:
                 f"最少要 {MIN_QUEUE_RETRY_SECONDS:g} 秒（Cityline 講明短過 3 秒有機會被封鎖）。",
             )
             return False
+
+        qty = self.var_qty.get().strip()
+        if self.var_qty_enabled.get() and (not qty.isdigit() or int(qty) < 1):
+            messagebox.showerror("門票數目無效", "門票數目請填 >= 1 嘅整數。")
+            return False
+
+        cfg = self.config
+        cfg.browser.start_url = url
+        cfg.browser.channel = BROWSER_CHOICES.get(self.var_browser.get())
+
         cfg.queue_retry.enabled = bool(self.var_retry_enabled.get())
         cfg.queue_retry.interval_seconds = seconds
+
+        f = cfg.flow
+        f.enabled = True
+        f.click_buy_button = bool(self.var_step1_buy.get())
+        f.click_continue_button = bool(self.var_step2_continue.get())
+        f.select_date_enabled = bool(self.var_date_enabled.get())
+        f.date_keyword = self.var_date_kw.get().strip()
+        f.time_keyword = self.var_time_kw.get().strip()
+        f.select_price_enabled = bool(self.var_price_enabled.get())
+        f.price_keywords = self.var_price_kw.get().strip()
+        f.select_quantity_enabled = bool(self.var_qty_enabled.get())
+        f.ticket_quantity = qty or "1"
+        f.click_ticket_confirm = bool(self.var_ticket_confirm.get())
+
+        b = f.basket
+        b.enabled = bool(self.var_basket_enabled.get())
+        b.contact_name = self.var_name.get().strip()
+        b.phone_country_code = self.var_phone_code.get().strip() or "852"
+        b.phone_number = self.var_phone.get().strip()
+        b.delivery_method = self.var_delivery.get().strip()
+        b.district = self.var_district.get().strip()
+        b.area = self.var_area.get().strip()
+        b.postal_code = self.var_postal.get().strip()
+        b.street = self.var_street.get().strip()
+        b.unit_building = self.var_building.get().strip()
+        b.refund_option = self.var_refund.get().strip()
+        pay_val = self.var_payment.get().strip()
+        b.payment_method = "" if pay_val == "唔自動揀" else pay_val
+        b.auto_submit_basket = bool(self.var_auto_submit_basket.get())
+        b.auto_confirm_preview = bool(self.var_auto_confirm_preview.get())
+
+        n = cfg.notifications
+        n.sound_enabled = self.var_sound.get()
         n.desktop_popup_enabled = self.var_popup.get()
         n.telegram_bot_token = self.var_tg_token.get().strip()
         n.telegram_chat_id = self.var_tg_chat.get().strip()
@@ -400,12 +601,6 @@ class AssistantGUI:
             return
         if not self._save(silent=True):
             return
-        if not dry_run and not any(s.enabled for s in self.config.steps):
-            if not messagebox.askyesno(
-                "未有揀票步驟",
-                "你未勾選任何揀票步驟，程式只會監察頁面並喺到達付款頁時通知你。\n要繼續嗎？",
-            ):
-                return
 
         self.stop_event.clear()
         notifier = Notifier(self.config.notifications, log_callback=self.log)

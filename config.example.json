@@ -16,26 +16,32 @@
   "stages": {
     "checkout": {
       "url_contains": [
-        "checkout",
-        "payment",
-        "pay",
-        "order/confirm"
+        "cybersource",
+        "asiapay",
+        "paydollar",
+        "stripe",
+        "mpgs",
+        "order/receipt"
       ],
       "selectors": [
-        "input[name*='card' i]",
+        "input[autocomplete='cc-number']",
+        "input[name*='cardnumber' i]",
+        "input[name*='card_number' i]",
         "iframe[src*='payment' i]",
         "iframe[src*='cybersource' i]",
+        "iframe[src*='asiapay' i]",
         "iframe[src*='stripe' i]",
         "#paymentForm"
       ],
       "notify_on_enter": true,
-      "message": "已到達付款頁面，自動操作已暫停！請立即人手核對資料並用瀏覽器 Autofill / Apple Pay / Google Pay 完成付款。"
+      "message": "已到達付款頁面，自動點擊已暫停！請核對金額並完成付款／銀行 OTP 驗證。"
     },
     "verification": {
       "url_contains": [
         "queue",
         "waiting",
-        "challenge"
+        "challenge",
+        "msg.cityline.com"
       ],
       "selectors": [
         "iframe[src*='turnstile']",
@@ -45,92 +51,90 @@
         "[id*='queue' i]"
       ],
       "notify_on_enter": true,
-      "message": "偵測到排隊或驗證畫面，程式已暫停點擊，請喺瀏覽器視窗人手完成排隊／驗證。"
+      "message": "偵測到排隊或驗證畫面，將會按設定等候／重試；如出現驗證碼請人手完成。"
     },
     "selection": {
       "url_contains": [
-        "eventdetail",
+        "cityline.com",
+        "event",
         "performance",
         "buy",
         "ticket"
       ],
       "selectors": [],
       "notify_on_enter": true,
-      "message": "已進入購票／選票頁面，將會依照已啟用嘅 steps 輔助揀選。"
+      "message": "已進入購票流程頁面，將會依照設定逐步輔助。"
     }
   },
   "assist_enabled": true,
-  "steps": [
-    {
-      "name": "選擇演出",
-      "enabled": false,
-      "action": "click_by_text",
-      "selectors": [
-        "a",
-        "button"
-      ],
-      "text": "請填入目標演出關鍵字",
-      "when_url_contains": [
-        "Events.html"
-      ],
-      "once": true,
-      "wait_after_ms": 800
-    },
-    {
-      "name": "選擇日期或場次",
-      "enabled": false,
-      "action": "click_by_text",
-      "selectors": [
-        "button",
-        "a",
-        ".performance-item"
-      ],
-      "text": "2026-12-31",
-      "when_url_contains": [
-        "event"
-      ],
-      "once": true,
-      "wait_after_ms": 600
-    },
-    {
-      "name": "選擇票價或區域",
-      "enabled": false,
-      "action": "click_by_text",
-      "selectors": [
-        "button",
-        ".price-zone",
-        "li"
-      ],
-      "text": "HK$980",
-      "when_url_contains": [],
-      "once": true,
-      "wait_after_ms": 500
-    },
-    {
-      "name": "選擇票數",
-      "enabled": false,
-      "action": "select_option",
-      "selectors": [
-        "select.ticket-qty",
-        "select[name*='qty' i]"
-      ],
-      "value": "2",
-      "when_url_contains": [],
-      "once": true,
-      "wait_after_ms": 500
-    },
-    {
-      "name": "前往結帳",
-      "enabled": false,
-      "action": "click_by_text",
-      "selectors": [
-        "button",
-        "input[type='submit']"
-      ],
-      "text": "下一步",
-      "when_url_contains": [],
-      "once": true,
-      "wait_after_ms": 800
+  "steps": [],
+  "queue_retry": {
+    "enabled": true,
+    "interval_seconds": 4.0,
+    "button_texts": [
+      "請重試",
+      "Retry"
+    ],
+    "exclude_texts": [
+      "重試中",
+      "Retrying"
+    ],
+    "button_selectors": [
+      "button",
+      "a",
+      "input[type='button']",
+      "input[type='submit']",
+      "[role='button']",
+      "[class*='retry' i]",
+      "[id*='retry' i]"
+    ],
+    "queue_page_selectors": [
+      "text=你正在隊伍中",
+      "text=You are in-line"
+    ]
+  },
+  "flow": {
+    "enabled": true,
+    "click_buy_button": true,
+    "buy_button_texts": [
+      "前往購票",
+      "立即購票",
+      "購票",
+      "Buy Tickets",
+      "Buy Now"
+    ],
+    "click_continue_button": true,
+    "continue_button_texts": [
+      "繼續",
+      "Continue"
+    ],
+    "select_date_enabled": false,
+    "date_keyword": "",
+    "time_keyword": "",
+    "select_price_enabled": true,
+    "price_keywords": "",
+    "select_quantity_enabled": true,
+    "ticket_quantity": "2",
+    "click_ticket_confirm": true,
+    "ticket_confirm_texts": [
+      "確定",
+      "Confirm"
+    ],
+    "basket": {
+      "enabled": true,
+      "contact_name": "",
+      "phone_country_code": "852",
+      "phone_number": "",
+      "delivery_method": "",
+      "district": "",
+      "area": "",
+      "postal_code": "",
+      "street": "",
+      "unit_building": "",
+      "refund_option": "不可退款門票",
+      "payment_method": "",
+      "auto_submit_basket": true,
+      "auto_confirm_preview": false
     }
-  ]
+  }
 }

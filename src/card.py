@@ -22,6 +22,9 @@ CARD_FIELD_SELECTORS: dict[str, list[str]] = {
         "input[id*='cardnumber' i]",
         "input[id*='card_number' i]",
         "input[id*='cardno' i]",
+        "input[placeholder*='卡號']",
+        "input[placeholder*='信用卡號']",
+        "input[placeholder*='Card Number' i]",
     ],
     "name": [
         "input[autocomplete='cc-name']",
@@ -197,6 +200,20 @@ def _select_matching(loc: Locator, candidates: list[str]) -> bool:
                 return True
             except PlaywrightError:
                 return False
+    return False
+
+
+def has_visible_card_fields(page: Page) -> bool:
+    """Return True if any credit-card number or CVV input is visible across frames."""
+    try:
+        frames = list(page.frames)
+    except PlaywrightError:
+        return False
+
+    check_selectors = CARD_FIELD_SELECTORS["number"] + CARD_FIELD_SELECTORS["cvv"]
+    for frame in frames:
+        if _first_visible(frame, check_selectors) is not None:
+            return True
     return False
 
 

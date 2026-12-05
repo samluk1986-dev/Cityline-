@@ -12,7 +12,7 @@ from typing import Callable, Optional
 from playwright.sync_api import BrowserContext, Error as PlaywrightError
 from playwright.sync_api import Locator, Page, Playwright, sync_playwright
 
-from src.card import CardInfo, fill_card_fields
+from src.card import CardInfo, fill_card_fields, has_visible_card_fields
 from src.config import (
     MIN_QUEUE_RETRY_SECONDS,
     AppConfig,
@@ -20,6 +20,7 @@ from src.config import (
     StepConfig,
     get_app_base_dir,
 )
+from src.flow import CitylineFlowRunner
 from src.notifier import Notifier
 
 # Number of checkout poll cycles to keep trying card autofill (payment iframes load late).
@@ -78,6 +79,11 @@ class TicketAssistant:
         self.paused_for_checkout: bool = False
         self.paused_by_step: bool = False
         self.current_stage: str = "idle"
+        self.flow_runner: Optional[CitylineFlowRunner] = (
+            CitylineFlowRunner(config.flow, self._log, dry_run=dry_run)
+            if config.flow.enabled
+            else None
+        )
 
     def _log(self, msg: str) -> None:
         if self._log_callback is not None:
@@ -124,6 +130,58 @@ class TicketAssistant:
 
     def detect_stage(self, page: Page) -> str:
         """Detect the current page stage in strict safety priority order."""
+        if self.flow_runner is not None:
+            # 1) Queue / Verification can appear between ANY two steps -> handle first.
+            if self._matches_stage_rule(page, self.config.stages.verification):
+                return "verification"
+            for selector in self.config.queue_retry.queue_page_selectors:
+                if self._is_selector_visible(page, selector):
+                    return "verification"
+            if self._challenge_visible(page):
+                return "verification"
+
+            is_basket = self.flow_runner.is_basket_page(page)
+            has_card = has_visible_card_fields(page)
+
+            # 2) Credit card fields visible -> checkout (unless basket personal info not filled yet).
+            if has_card and (
+                not is_basket
+                or not self.config.flow.basket.enabled
+                or self.flow_runner.basket_form_filled
+            ):
+                return "checkout"
+
+            # 3) Editable 01 購物籃 form -> stay in selection until Step 4 completes.
+            if is_basket:
+                if (
+                    self.config.flow.basket.enabled
+                    and not self.flow_runner.basket_submitted
+                ):
+                    return "selection"
+                return "checkout"
+
+            # 4) Read-only 02 交易預覽 -> optionally click confirm to enter gateway, else checkout.
+            if self.flow_runner.is_preview_page(page):
+                if (
+                    self.config.flow.basket.enabled
+                    and self.config.flow.basket.auto_confirm_preview
+                    and not self.flow_runner.preview_confirmed
+                    and not has_card
+                ):
+                    return "selection"
+                return "checkout"
+
+            # 5) External payment gateway / checkout rules.
+            if self._matches_stage_rule(page, self.config.stages.checkout):
+                return "checkout"
+
+            if self._matches_stage_rule(page, self.config.stages.selection):
+                return "selection"
+            if self.flow_runner.classify_page(page) != "other":
+                return "selection"
+            return "idle"
+
+        # Legacy generic-steps mode
         if self._matches_stage_rule(page, self.config.stages.checkout):
             return "checkout"
         if self._matches_stage_rule(page, self.config.stages.verification):
@@ -346,7 +404,12 @@ class TicketAssistant:
         elif stage == "verification":
             self._maybe_click_queue_retry(page)
         elif stage in ("selection", "idle") and not self.paused_for_checkout:
-            self.run_steps_once(page)
+            if self.flow_runner is not None:
+                acted = self.flow_runner.step_once(page)
+                if not acted and self.config.steps:
+                    self.run_steps_once(page)
+            else:
+                self.run_steps_once(page)
 
         if stage != "verification":
             self._queue_timer_start = None
@@ -464,6 +527,33 @@ class TicketAssistant:
                 return p.chromium.launch_persistent_context(**kwargs)
             raise
 
+    def _resolve_active_page(
+        self, context: BrowserContext, current_page: Page, known_pages: set[int]
+    ) -> Optional[Page]:
+        """Follow newly opened Cityline/payment tabs automatically."""
+        open_pages = [p for p in context.pages if not p.is_closed()]
+        if not open_pages:
+            return None
+
+        # Detect any newly opened tab (e.g. clicking 前往購票 opens a new tab).
+        for p in reversed(open_pages):
+            if id(p) not in known_pages:
+                known_pages.add(id(p))
+                try:
+                    p.wait_for_load_state("domcontentloaded", timeout=3000)
+                except PlaywrightError:
+                    pass
+                try:
+                    p.bring_to_front()
+                except PlaywrightError:
+                    pass
+                self._log(f"[分頁] 偵測到新分頁，已自動切換跟進：{p.url}")
+                return p
+
+        if current_page.is_closed():
+            return open_pages[-1]
+        return current_page
+
     def run(self) -> None:
         """Open the visible persistent browser and run the passive assist loop."""
         mode_label = (
@@ -474,15 +564,21 @@ class TicketAssistant:
         self._log(f"啟動 Cityline 購票輔助助手（{mode_label}）")
         self._log(f"目標網址：{self.config.browser.start_url}")
         self._log(f"瀏覽器設定檔目錄：{self._resolve_user_data_dir()}")
-        self._log("提示：如要停止程式，可按介面「停止運行」或直接關閉瀏覽器視窗。\n")
+        self._log("提示：如要停止程式，可按介面「停止」或直接關閉瀏覽器視窗。\n")
 
         with sync_playwright() as p:
             context = self._launch_persistent_context(p, headless=self._test_headless)
             try:
                 page = context.pages[0] if context.pages else context.new_page()
+                known_pages: set[int] = {id(pg) for pg in context.pages}
                 page.goto(self.config.browser.start_url, wait_until="domcontentloaded")
 
-                while not page.is_closed() and not self._should_stop():
+                while not self._should_stop():
+                    active = self._resolve_active_page(context, page, known_pages)
+                    if active is None:
+                        break
+                    page = active
+
                     self.handle_stage(page)
                     remaining = self.config.browser.poll_interval_ms
                     while remaining > 0 and not self._should_stop() and not page.is_closed():
