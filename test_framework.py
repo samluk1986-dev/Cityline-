@@ -46,7 +46,77 @@ class _MockTicketHandler(BaseHTTPRequestHandler):
         return
 
     def do_GET(self) -> None:  # noqa: N802
-        if self.path.startswith("/flow/landing"):
+        if self.path.startswith("/en/landing"):
+            html = """<!doctype html>
+<html><head><meta charset="utf-8"><title>Event EN</title></head>
+<body>
+  <h1>2026 BESTie FANMEETING IN MACAU</h1>
+  <a id="en-buy" href="/en/queue">Go to Purchase</a>
+</body></html>"""
+        elif self.path.startswith("/en/queue"):
+            html = """<!doctype html>
+<html><head><meta charset="utf-8"><title>Queue EN</title></head>
+<body>
+  <p>You are in-line, please wait a moment</p>
+  <button id="en-retry" onclick="window.location.href='/en/overview'">Retry(10)</button>
+</body></html>"""
+        elif self.path.startswith("/en/overview"):
+            html = """<!doctype html>
+<html><head><meta charset="utf-8"><title>Overview EN</title></head>
+<body>
+  <h2>2026 BESTie FANMEETING</h2>
+  <button id="en-continue" onclick="window.location.href='/en/tickets'">Continue</button>
+</body></html>"""
+        elif self.path.startswith("/en/tickets"):
+            html = """<!doctype html>
+<html><head><meta charset="utf-8"><title>Tickets EN</title></head>
+<body>
+  <h3>Please select price, ticket type &amp; quantity</h3>
+  <div class="date-card" onclick="window.__enDate = true">
+    December, 2026 <span>27</span> Sun, 17:00 BESTie
+  </div>
+  <div class="prices">
+    <label class="price-row"><input type="radio" name="tier" value="vip" disabled /> VIP HK$1,480 Sold Out</label>
+    <label class="price-row"><input id="en-tier-a" type="radio" name="tier" value="a" /> A HK$1,180</label>
+  </div>
+  <div>
+    <span>Ticket Type &amp; Quantity - Standard</span>
+    <select id="en-qty">
+      <option value="0">0</option>
+      <option value="1">1 Ticket</option>
+      <option value="2">2 Tickets</option>
+    </select>
+  </div>
+  <button id="en-confirm" onclick="window.location.href='/en/basket'">27 Dec 2026 17:00<br/>Confirm</button>
+</body></html>"""
+        elif self.path.startswith("/en/basket"):
+            html = """<!doctype html>
+<html><head><meta charset="utf-8"><title>Basket EN</title></head>
+<body>
+  <div>01 Shopping Basket — 02 Transaction Preview — 03 Receipt</div>
+  <h3>Personal Information</h3>
+  <div><label>Name *</label><input id="en-name" type="text" value="Anthony Leung" /></div>
+  <div>
+    <label>Contact Phone *</label>
+    <select id="en-code"><option value="852">852</option></select>
+    <input id="en-phone" type="text" placeholder="Enter Contact Phone" value="" />
+  </div>
+  <h3>Delivery Method</h3>
+  <select id="en-delivery">
+    <option value="eticket">E-Ticket</option>
+    <option value="courier">Local Courier ($50)</option>
+  </select>
+  <div><div>District *</div><input id="en-district" type="text" value="" /></div>
+  <div><div>Flat / Floor / Building *</div><input id="en-building" type="text" value="" /></div>
+  <h3>Ticket Protection</h3>
+  <label><input id="en-ref-yes" type="radio" name="ref" /> Refundable Ticket HK$128</label>
+  <label><input id="en-ref-no" type="radio" name="ref" /> Non-refundable Ticket</label>
+  <h3>Payment Method *</h3>
+  <button id="en-visa" type="button" onclick="window.__enPay='visa'"><img alt="Visa" src="/img/visa.png" /></button>
+  <label><input id="en-terms" type="checkbox" /> I agree to the Terms and Conditions</label>
+  <button id="en-basket-confirm" type="button" onclick="window.location.href='/flow/gateway'">Confirm</button>
+</body></html>"""
+        elif self.path.startswith("/flow/landing"):
             html = """<!doctype html>
 <html><head><meta charset="utf-8"><title>Event Landing</title></head>
 <body>
@@ -797,6 +867,78 @@ class AssistantPlaywrightIntegrationTests(unittest.TestCase):
                 page.goto(f"{self.base_url}/flow/multicard", wait_until="load")
                 assistant_b.handle_stage(page)
                 page.wait_for_url("**/flow/overview", timeout=3000)
+                browser.close()
+
+    def test_english_4step_cityline_flow(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = default_config()
+            cfg.browser.start_url = f"{self.base_url}/en/landing"
+            cfg.browser.user_data_dir = tmp
+            cfg.notifications.sound_enabled = False
+            cfg.notifications.desktop_popup_enabled = False
+            cfg.queue_retry.enabled = True
+            cfg.queue_retry.interval_seconds = 4
+            cfg.flow.enabled = True
+            cfg.flow.select_date_enabled = True
+            cfg.flow.date_keyword = "2026-12-27"
+            cfg.flow.time_keyword = "17:00"
+            cfg.flow.select_price_enabled = True
+            cfg.flow.price_keywords = "1480 / 1180"
+            cfg.flow.select_quantity_enabled = True
+            cfg.flow.ticket_quantity = "2"
+            cfg.flow.basket.enabled = True
+            cfg.flow.basket.phone_number = "91234567"
+            cfg.flow.basket.delivery_method = "快遞"
+            cfg.flow.basket.district = "Kowloon"
+            cfg.flow.basket.unit_building = "Flat A, 10/F"
+            cfg.flow.basket.refund_option = "不可退款門票"
+            cfg.flow.basket.payment_method = "Visa"
+            cfg.flow.basket.auto_submit_basket = True
+
+            notifier = Notifier(cfg.notifications)
+            notifier.notify = MagicMock(return_value={})  # type: ignore[method-assign]
+            clock = FakeClock(0.0)
+            card = CardInfo.parse("4111111111111111", "08/28", "321")
+            assistant = TicketAssistant(
+                cfg,
+                notifier,
+                _test_headless=True,
+                log_callback=lambda _m: None,
+                card_info=card,
+                clock=clock,
+            )
+
+            with sync_playwright() as p:
+                browser = p.chromium.launch(headless=True)
+                page = browser.new_page()
+
+                # Step 1: Go to Purchase -> Queue
+                page.goto(f"{self.base_url}/en/landing", wait_until="load")
+                assistant.handle_stage(page)
+                page.wait_for_url("**/en/queue", timeout=3000)
+
+                # Queue: waits 4s, clicks Retry(10) -> Overview
+                self.assertEqual(assistant.handle_stage(page), "verification")
+                clock.advance(4.1)
+                assistant.handle_stage(page)
+                page.wait_for_url("**/en/overview", timeout=3000)
+
+                # Step 2: Continue -> Tickets
+                assistant.handle_stage(page)
+                page.wait_for_url("**/en/tickets", timeout=3000)
+
+                # Step 3: Date -> Price (skips Sold Out 1480, picks 1180) -> Qty 2 -> Confirm
+                for _ in range(4):
+                    assistant.handle_stage(page)
+                page.wait_for_url("**/en/basket", timeout=3000)
+
+                # Step 4: English Basket -> Gateway
+                assistant.handle_stage(page)
+                page.wait_for_url("**/flow/gateway", timeout=3000)
+
+                # Gateway: pre-fills card, stops before Pay
+                self.assertEqual(assistant.handle_stage(page), "checkout")
+                self.assertEqual(page.locator("#gw-card").input_value(), "4111111111111111")
                 browser.close()
 
 

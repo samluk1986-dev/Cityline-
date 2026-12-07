@@ -88,10 +88,12 @@ class QueueRetryConfig:
 
     enabled: bool = True
     interval_seconds: float = MIN_QUEUE_RETRY_SECONDS
-    button_texts: list[str] = field(default_factory=lambda: ["請重試", "Retry"])
+    button_texts: list[str] = field(
+        default_factory=lambda: ["請重試", "请重试", "重試", "重试", "Retry"]
+    )
     # Text shown while a retry is already in progress; never click these.
     exclude_texts: list[str] = field(
-        default_factory=lambda: ["重試中", "Retrying"]
+        default_factory=lambda: ["重試中", "重试中", "Retrying"]
     )
     button_selectors: list[str] = field(
         default_factory=lambda: [
@@ -108,6 +110,7 @@ class QueueRetryConfig:
     queue_page_selectors: list[str] = field(
         default_factory=lambda: [
             "text=你正在隊伍中",
+            "text=你正在队伍中",
             "text=You are in-line",
         ]
     )
@@ -140,14 +143,26 @@ class FlowConfig:
     enabled: bool = False
     click_buy_button: bool = True
     buy_button_texts: list[str] = field(
-        default_factory=lambda: ["前往購票", "立即購票", "購票", "Buy Tickets", "Buy Now"]
+        default_factory=lambda: [
+            "前往購票",
+            "前往购票",
+            "立即購票",
+            "立即购票",
+            "購票",
+            "购票",
+            "Go to Purchase",
+            "Purchase",
+            "Buy Tickets",
+            "Buy Now",
+            "Book Now",
+        ]
     )
     # Optional Step 1.5: Select show/event between Step 1 (前往購票) and Step 2 (繼續)
     select_event_enabled: bool = False
     event_keyword: str = ""
     click_continue_button: bool = True
     continue_button_texts: list[str] = field(
-        default_factory=lambda: ["繼續", "Continue"]
+        default_factory=lambda: ["繼續", "继续", "Continue", "Proceed"]
     )
     select_date_enabled: bool = False
     date_keyword: str = ""
@@ -158,7 +173,7 @@ class FlowConfig:
     ticket_quantity: str = "2"
     click_ticket_confirm: bool = True
     ticket_confirm_texts: list[str] = field(
-        default_factory=lambda: ["確定", "Confirm"]
+        default_factory=lambda: ["確定", "确定", "Confirm"]
     )
     basket: BasketConfig = field(default_factory=BasketConfig)
 

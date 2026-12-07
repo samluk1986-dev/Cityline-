@@ -11,24 +11,61 @@ from playwright.sync_api import Locator, Page
 from src.card import has_visible_card_fields
 from src.config import FlowConfig
 
-SOLD_OUT_MARKERS = ("售罄", "已售完", "暫滿", "soldout", "unavailable", "已售罄")
-EXCLUDE_BUTTON_MARKERS = ("返回", "取消", "更改", "購買更多", "分享", "登出", "登入")
+SOLD_OUT_MARKERS = (
+    "售罄",
+    "已售完",
+    "已售罄",
+    "暫滿",
+    "暂满",
+    "soldout",
+    "unavailable",
+    "notavailable",
+    "quotaexceeded",
+)
+EXCLUDE_BUTTON_MARKERS = (
+    "返回",
+    "取消",
+    "更改",
+    "購買更多",
+    "购买更多",
+    "分享",
+    "登出",
+    "登入",
+    "back",
+    "cancel",
+    "edit",
+    "change",
+    "buymore",
+    "share",
+    "logout",
+    "login",
+    "signin",
+    "signout",
+)
 MARKETING_CHECKBOX_MARKERS = (
     "推廣",
+    "推广",
     "宣傳",
+    "宣传",
     "優惠資訊",
+    "优惠资讯",
     "接收",
     "marketing",
     "promo",
+    "promotional",
     "newsletter",
     "directmail",
 )
 TERMS_CHECKBOX_MARKERS = (
     "同意",
     "條款",
+    "条款",
     "細則",
+    "细则",
     "閱讀",
+    "阅读",
     "確認",
+    "确认",
     "agree",
     "terms",
     "conditions",
@@ -36,19 +73,43 @@ TERMS_CHECKBOX_MARKERS = (
 )
 
 CHINESE_MONTHS: dict[int, tuple[str, ...]] = {
-    1: ("一月", "1月", "01月", "jan"),
-    2: ("二月", "2月", "02月", "feb"),
-    3: ("三月", "3月", "03月", "mar"),
-    4: ("四月", "4月", "04月", "apr"),
+    1: ("一月", "1月", "01月", "jan", "january"),
+    2: ("二月", "2月", "02月", "feb", "february"),
+    3: ("三月", "3月", "03月", "mar", "march"),
+    4: ("四月", "4月", "04月", "apr", "april"),
     5: ("五月", "5月", "05月", "may"),
-    6: ("六月", "6月", "06月", "jun"),
-    7: ("七月", "7月", "07月", "jul"),
-    8: ("八月", "8月", "08月", "aug"),
-    9: ("九月", "9月", "09月", "sep"),
-    10: ("十月", "10月", "10月", "oct"),
-    11: ("十一月", "11月", "nov"),
-    12: ("十二月", "12月", "dec"),
+    6: ("六月", "6月", "06月", "jun", "june"),
+    7: ("七月", "7月", "07月", "jul", "july"),
+    8: ("八月", "8月", "08月", "aug", "august"),
+    9: ("九月", "9月", "09月", "sep", "sept", "september"),
+    10: ("十月", "10月", "10月", "oct", "october"),
+    11: ("十一月", "11月", "nov", "november"),
+    12: ("十二月", "12月", "dec", "december"),
 }
+
+# Bilingual delivery method keyword expansion so typing e.g. "快遞" also matches "Courier"
+DELIVERY_SYNONYMS: tuple[tuple[str, ...], ...] = (
+    ("快遞", "快递", "速遞", "速递", "courier", "delivery", "post", "mail"),
+    ("電子", "电子", "eticket", "e-ticket", "electronic", "mobileticket"),
+    ("自助", "取票機", "取票机", "kiosk", "self-pickup", "selfpickup", "selfcollect"),
+)
+
+# Built-in bilingual button defaults merged even if loading an older config.json
+BUILTIN_BUY_TEXTS = (
+    "前往購票",
+    "前往购票",
+    "立即購票",
+    "立即购票",
+    "購票",
+    "购票",
+    "Go to Purchase",
+    "Purchase",
+    "Buy Tickets",
+    "Buy Now",
+    "Book Now",
+)
+BUILTIN_CONTINUE_TEXTS = ("繼續", "继续", "Continue", "Proceed")
+BUILTIN_CONFIRM_TEXTS = ("確定", "确定", "Confirm")
 
 # Payment method -> (include tokens, exclude tokens)
 PAYMENT_METHOD_TOKENS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
@@ -170,6 +231,15 @@ class CitylineFlowRunner:
             self._log(f"[預演] {message}")
             self._dry_logged.add(key)
 
+    def _effective_buy_texts(self) -> list[str]:
+        return list(dict.fromkeys([*self.flow.buy_button_texts, *BUILTIN_BUY_TEXTS]))
+
+    def _effective_continue_texts(self) -> list[str]:
+        return list(dict.fromkeys([*self.flow.continue_button_texts, *BUILTIN_CONTINUE_TEXTS]))
+
+    def _effective_confirm_texts(self) -> list[str]:
+        return list(dict.fromkeys([*self.flow.ticket_confirm_texts, *BUILTIN_CONFIRM_TEXTS]))
+
     # -------------------------------------------------------- page detection
     def _visible_body_text(self, page: Page) -> str:
         try:
@@ -178,12 +248,39 @@ class CitylineFlowRunner:
             return ""
 
     def is_basket_page(self, page: Page) -> bool:
-        """Detect Cityline 01 購物籃 editable form page."""
+        """Detect Cityline 01 購物籃 / Shopping Basket editable form page (TC/SC/EN)."""
         body = self._visible_body_text(page)
         comp = compact_text(body)
-        if not ("個人資料" in comp or "聯絡電話" in comp or "取票方法" in comp):
+        personal_markers = (
+            "個人資料",
+            "个人资料",
+            "聯絡電話",
+            "联络电话",
+            "联系电话",
+            "取票方法",
+            "personalinformation",
+            "personaldetails",
+            "contactphone",
+            "contactnumber",
+            "deliverymethod",
+            "collectionmethod",
+        )
+        basket_markers = (
+            "購物籃",
+            "购物篮",
+            "购物车",
+            "付款方法",
+            "付款方式",
+            "取票方法",
+            "shoppingbasket",
+            "shoppingcart",
+            "paymentmethod",
+            "paymentdetails",
+            "deliverymethod",
+        )
+        if not any(m in comp for m in personal_markers):
             return False
-        if not ("購物籃" in comp or "付款方法" in comp or "取票方法" in comp):
+        if not any(m in comp for m in basket_markers):
             return False
         # Confirm at least one visible form control exists (distinguishes 01 from 02 preview).
         try:
@@ -202,24 +299,49 @@ class CitylineFlowRunner:
             return False
 
     def is_preview_page(self, page: Page) -> bool:
-        """Detect Cityline 02 交易預覽 read-only confirmation page."""
+        """Detect Cityline 02 交易預覽 / Transaction Preview read-only page (TC/SC/EN)."""
         if self.is_basket_page(page):
             return False
         body = self._visible_body_text(page)
         comp = compact_text(body)
-        if "收據編號" in comp or "交易完成" in comp or "付款成功" in comp:
+        receipt_markers = (
+            "收據編號",
+            "收据编号",
+            "交易完成",
+            "付款成功",
+            "transactioncompleted",
+            "paymentsuccessful",
+            "receiptno",
+            "orderconfirmed",
+        )
+        if any(m in comp for m in receipt_markers):
             return False
-        return "交易預覽" in comp and ("購物籃" in comp or "收據" in comp or "合計" in comp)
+        preview_markers = ("交易預覽", "交易预览", "transactionpreview", "orderpreview", "ordersummary")
+        context_markers = ("購物籃", "购物篮", "收據", "收据", "合計", "合计", "basket", "receipt", "total")
+        return any(m in comp for m in preview_markers) and any(m in comp for m in context_markers)
 
     def is_ticket_selection_page(self, page: Page) -> bool:
-        """Detect Step 3 ticket selection page (票價 + 門票種類及數目)."""
+        """Detect Step 3 ticket selection page (TC/SC/EN)."""
         if self.is_basket_page(page) or self.is_preview_page(page):
             return False
         body = self._visible_body_text(page)
         comp = compact_text(body)
-        if "門票種類及數目" in comp or "請選擇票價" in comp:
+        direct_markers = (
+            "門票種類及數目",
+            "门票种类及数目",
+            "請選擇票價",
+            "请选择票价",
+            "tickettype&quantity",
+            "tickettypeandquantity",
+            "ticketquantity",
+            "pleaseselectprice",
+            "selectprice",
+        )
+        if any(m in comp for m in direct_markers):
             return True
-        if "票價" in comp and ("正價票" in comp or "剩餘時間" in comp):
+        price_markers = ("票價", "票价", "price")
+        qty_markers = ("正價票", "正价票", "剩餘時間", "剩余时间", "standard", "timeremaining", "remainingtime")
+        if any(m in comp for m in price_markers) and any(m in comp for m in qty_markers):
             return True
         return False
 
@@ -231,10 +353,10 @@ class CitylineFlowRunner:
             return "preview"
         if self.is_ticket_selection_page(page):
             return "ticket_selection"
-        if self._find_button_by_texts(page, self.flow.continue_button_texts) is not None:
+        if self._find_button_by_texts(page, self._effective_continue_texts()) is not None:
             return "overview"
 
-        buy_count = self._count_buttons_by_texts(page, self.flow.buy_button_texts)
+        buy_count = self._count_buttons_by_texts(page, self._effective_buy_texts())
         if self.flow.select_event_enabled and self.flow.event_keyword.strip():
             # Multi-show listing (multiple buy buttons) or intermediate show-picker (0 buy buttons)
             if buy_count != 1 and self._find_event_button(page) is not None:
@@ -395,7 +517,7 @@ class CitylineFlowRunner:
                 }
                 if (!bestCard) return -1;
                 // Prefer a buy/select button inside the matched card, otherwise the first button
-                const prefer = ['前往購票', '立即購票', '購票', '選擇', '進入', 'buy', 'select'];
+                const prefer = ['前往購票', '前往购票', '立即購票', '立即购票', '購票', '购票', '選擇', '选择', '進入', '进入', 'gotopurchase', 'purchase', 'buy', 'book', 'select'];
                 for (const b of bestCard.btns) {
                     const t = norm(b.innerText || b.value || '');
                     if (excluded.some(ex => t.includes(ex))) continue;
@@ -450,7 +572,7 @@ class CitylineFlowRunner:
                     comp = compact_text(raw)
                     if not comp or len(comp) > 160:
                         continue
-                    if "確定" in comp or "confirm" in comp or _is_sold_out(raw):
+                    if "確定" in comp or "确定" in comp or "confirm" in comp or _is_sold_out(raw):
                         continue
                     if date_kw and not _match_date_text(raw, date_kw):
                         continue
@@ -509,7 +631,7 @@ class CitylineFlowRunner:
                     continue
                 row_text = info["text"] or ""
                 # Ignore non-price radios (e.g., refund radios) if they don't look like prices when tok is None
-                if "退款" in row_text:
+                if "退款" in row_text or "refund" in row_text.lower():
                     continue
                 if _is_sold_out(row_text):
                     continue
@@ -614,8 +736,17 @@ class CitylineFlowRunner:
                 continue
 
             match_idx: Optional[int] = None
+            qty_variants = (
+                qty,
+                f"{qty}張",
+                f"{qty} 張",
+                f"{qty}张",
+                f"{qty} 张",
+                f"{qty} ticket",
+                f"{qty} tickets",
+            )
             for o_idx, (val, text) in enumerate(options):
-                if str(val).strip() == qty or str(text).strip() in (qty, f"{qty}張", f"{qty} 張"):
+                if str(val).strip() == qty or str(text).strip().lower() in qty_variants:
                     match_idx = o_idx
                     break
             if match_idx is None:
@@ -788,11 +919,16 @@ class CitylineFlowRunner:
         return False
 
     def _select_dropdown_by_keyword(
-        self, page: Page, keyword: str, *, log_label: str
+        self, page: Page, keyword: str, *, log_label: str, use_delivery_synonyms: bool = False
     ) -> bool:
         if not keyword:
             return False
         comp_kw = compact_text(keyword)
+        candidates = [comp_kw]
+        if use_delivery_synonyms:
+            for group in DELIVERY_SYNONYMS:
+                if any(tok in comp_kw or comp_kw in tok for tok in group):
+                    candidates.extend(group)
         try:
             selects = page.locator("select")
             count = min(selects.count(), 15)
@@ -811,7 +947,9 @@ class CitylineFlowRunner:
                 continue
 
             for o_idx, (val, text, is_sel) in enumerate(options):
-                if comp_kw in compact_text(str(text)) or comp_kw == compact_text(str(val)):
+                t_comp = compact_text(str(text))
+                v_comp = compact_text(str(val))
+                if any(c in t_comp or c == v_comp for c in candidates):
                     if is_sel:
                         return False
                     if self.dry_run:
@@ -830,36 +968,42 @@ class CitylineFlowRunner:
     def _select_refund_option(self, page: Page, choice: str) -> bool:
         if not choice or choice == "唔自動揀":
             return False
-        want_non_refundable = "不可" in choice
-        try:
-            candidates = page.locator("label, li, div, span, input[type='radio']")
-            # Narrow with text filter so we don't scan thousands of nodes
-            target_text = "不可退款" if want_non_refundable else "可退款"
-            matched = page.locator(f"text={target_text}")
-            count = min(matched.count(), 10)
-        except PlaywrightError:
-            return False
-
-        for idx in range(count):
-            el = matched.nth(idx)
+        want_non_refundable = "不可" in choice or "non" in choice.lower()
+        search_phrases = (
+            ("不可退款", "non-refundable", "nonrefundable")
+            if want_non_refundable
+            else ("可退款", "refundable")
+        )
+        for phrase in search_phrases:
             try:
-                if not el.is_visible():
-                    continue
-                raw = (el.inner_text() or "").strip()
-                if not want_non_refundable and "不可退款" in raw:
-                    continue
-                if len(raw) > 40:
-                    continue
-                if self.dry_run:
-                    _highlight(el)
-                    self._log_dry("basket_refund", f"4) 揀選退款選項：{choice}")
-                    return True
-                el.scroll_into_view_if_needed(timeout=2000)
-                el.click(timeout=2000)
-                self._log(f"[購物籃] 已揀選：{choice}")
-                return True
+                matched = page.locator(f"text={phrase}")
+                count = min(matched.count(), 10)
             except PlaywrightError:
                 continue
+
+            for idx in range(count):
+                el = matched.nth(idx)
+                try:
+                    if not el.is_visible():
+                        continue
+                    raw = (el.inner_text() or "").strip()
+                    comp = compact_text(raw)
+                    if not want_non_refundable and (
+                        "不可退款" in comp or "non-refundable" in comp or "nonrefundable" in comp
+                    ):
+                        continue
+                    if len(raw) > 50:
+                        continue
+                    if self.dry_run:
+                        _highlight(el)
+                        self._log_dry("basket_refund", f"4) 揀選退款選項：{choice}")
+                        return True
+                    el.scroll_into_view_if_needed(timeout=2000)
+                    el.click(timeout=2000)
+                    self._log(f"[購物籃] 已揀選：{choice}")
+                    return True
+                except PlaywrightError:
+                    continue
         return False
 
     def _select_payment_method(self, page: Page, method: str) -> bool:
@@ -988,13 +1132,13 @@ class CitylineFlowRunner:
         except PlaywrightError:
             current_url = ""
 
-        # Step 1: Landing page -> "前往購票"
+        # Step 1: Landing page -> "前往購票" / "Go to Purchase"
         if page_kind == "landing":
             self.reset_ticket_progress()
             self.reset_basket_progress()
             if not self.flow.click_buy_button or current_url in self._buy_clicked_urls:
                 return False
-            btn = self._find_button_by_texts(page, self.flow.buy_button_texts)
+            btn = self._find_button_by_texts(page, self._effective_buy_texts())
             if btn is None:
                 return False
             if self.dry_run:
@@ -1043,13 +1187,13 @@ class CitylineFlowRunner:
                 self._log(f"[步驟 1.5 重試] 未能點擊演出節目按鈕：{exc}")
                 return False
 
-        # Step 2: Overview page -> "繼續"
+        # Step 2: Overview page -> "繼續" / "Continue"
         if page_kind == "overview":
             self.reset_ticket_progress()
             self.reset_basket_progress()
             if not self.flow.click_continue_button or current_url in self._continue_clicked_urls:
                 return False
-            btn = self._find_button_by_texts(page, self.flow.continue_button_texts)
+            btn = self._find_button_by_texts(page, self._effective_continue_texts())
             if btn is None:
                 return False
             if self.dry_run:
@@ -1128,7 +1272,7 @@ class CitylineFlowRunner:
                 self._ticket_date_done and self._ticket_price_done and self._ticket_qty_done
             )
             if self.flow.click_ticket_confirm and ready_to_confirm and not self._ticket_confirm_done:
-                btn = self._find_button_by_texts(page, self.flow.ticket_confirm_texts)
+                btn = self._find_button_by_texts(page, self._effective_confirm_texts())
                 if btn is not None:
                     if self.dry_run:
                         _highlight(btn)
@@ -1157,9 +1301,9 @@ class CitylineFlowRunner:
                     self._fill_input_by_hints(
                         page,
                         b.contact_name,
-                        placeholders=("姓名", "Name"),
+                        placeholders=("姓名", "Name", "Full Name"),
                         names=("name", "fullname"),
-                        labels=("姓名",),
+                        labels=("姓名", "Name", "Full Name", "Contact Name"),
                         only_if_empty=True,
                         log_label="姓名",
                     )
@@ -1171,35 +1315,83 @@ class CitylineFlowRunner:
                     self._fill_input_by_hints(
                         page,
                         b.phone_number,
-                        placeholders=("聯絡電話", "電話號碼", "Phone", "Mobile"),
+                        placeholders=(
+                            "聯絡電話",
+                            "联络电话",
+                            "联系电话",
+                            "電話號碼",
+                            "电话号码",
+                            "Contact Phone",
+                            "Phone Number",
+                            "Phone",
+                            "Mobile",
+                        ),
                         names=("phone", "mobile", "tel"),
-                        labels=("聯絡電話號碼", "聯絡電話"),
+                        labels=(
+                            "聯絡電話號碼",
+                            "联络电话号码",
+                            "聯絡電話",
+                            "Contact Phone",
+                            "Contact Number",
+                            "Phone Number",
+                            "Telephone",
+                            "Mobile",
+                        ),
                         only_if_empty=True,
                         log_label="聯絡電話號碼",
                     )
                 if b.delivery_method:
                     changed = self._select_dropdown_by_keyword(
-                        page, b.delivery_method, log_label="取票方法"
+                        page,
+                        b.delivery_method,
+                        log_label="取票方法",
+                        use_delivery_synonyms=True,
                     )
                     if changed and not self.dry_run:
                         page.wait_for_timeout(350)
 
                 address_fields = [
-                    (b.district, ("地區", "District"), ("district",), ("地區",), "地區"),
-                    (b.area, ("輸入區域", "區域", "Area"), ("area",), ("區域",), "區域"),
+                    (
+                        b.district,
+                        ("地區", "地区", "District"),
+                        ("district",),
+                        ("地區", "地区", "District"),
+                        "地區",
+                    ),
+                    (
+                        b.area,
+                        ("輸入區域", "输入区域", "區域", "区域", "Area", "Region"),
+                        ("area", "region"),
+                        ("區域", "区域", "Area", "Region"),
+                        "區域",
+                    ),
                     (
                         b.postal_code,
-                        ("郵遞區號", "郵政號碼", "Postal", "Zip"),
+                        ("郵遞區號", "邮递区号", "郵政號碼", "邮政号码", "Postal", "Zip"),
                         ("postal", "zip"),
-                        ("郵遞區號", "郵政號碼"),
+                        ("郵遞區號", "邮递区号", "郵政號碼", "Postal Code", "Zip Code"),
                         "郵遞區號",
                     ),
-                    (b.street, ("輸入街道", "街道", "Street"), ("street",), ("街道",), "街道"),
+                    (
+                        b.street,
+                        ("輸入街道", "输入街道", "街道", "Street", "Road"),
+                        ("street", "road"),
+                        ("街道", "Street", "Road"),
+                        "街道",
+                    ),
                     (
                         b.unit_building,
-                        ("室", "大廈", "Building", "Address"),
+                        ("室", "大廈", "大厦", "Flat", "Floor", "Building", "Room", "Unit", "Address"),
                         ("building", "flat", "unit", "address1"),
-                        ("室/樓/大廈", "室樓大廈"),
+                        (
+                            "室/樓/大廈",
+                            "室/楼/大厦",
+                            "室樓大廈",
+                            "Flat/Floor/Building",
+                            "Room/Floor/Building",
+                            "Unit/Floor/Building",
+                            "Building",
+                        ),
                         "室 / 樓 / 大廈",
                     ),
                 ]
