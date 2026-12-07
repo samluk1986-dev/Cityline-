@@ -46,8 +46,8 @@ class AssistantGUI:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
         self.root.title("Cityline 半自動購票輔助工具")
-        self.root.geometry("820x780")
-        self.root.minsize(740, 680)
+        self.root.geometry("880x780")
+        self.root.minsize(820, 680)
 
         self.config_path = get_app_base_dir() / CONFIG_FILENAME
         self.config = self._load_or_create_config()
@@ -132,7 +132,7 @@ class AssistantGUI:
         self.var_event_kw = tk.StringVar()
         ttk.Checkbutton(
             tab_flow,
-            text="1.5) 選擇演出節目（1→2 中間有節目頁時）：",
+            text="1.5) 選擇演出節目：",
             variable=self.var_event_enabled,
         ).grid(row=5, column=0, sticky="w", pady=3)
         ttk.Entry(tab_flow, textvariable=self.var_event_kw, width=32).grid(
@@ -140,7 +140,7 @@ class AssistantGUI:
         )
         ttk.Label(
             tab_flow,
-            text="填節目按鈕／卡片關鍵字，例如：BESTie / MIRROR",
+            text="1→2 中間有節目頁時填關鍵字，例如：BESTie / MIRROR",
             style="Hint.TLabel",
         ).grid(row=5, column=2, sticky="w", padx=6)
 
@@ -168,13 +168,11 @@ class AssistantGUI:
         dt_frame = ttk.Frame(tab_flow)
         dt_frame.grid(row=9, column=1, sticky="we", pady=3)
         ttk.Label(dt_frame, text="日期").pack(side="left")
-        ttk.Entry(dt_frame, textvariable=self.var_date_kw, width=14).pack(
-            side="left", padx=(4, 10)
-        )
+        self.ent_date = ttk.Entry(dt_frame, textvariable=self.var_date_kw, width=13)
+        self.ent_date.pack(side="left", padx=(4, 10))
         ttk.Label(dt_frame, text="時間").pack(side="left")
-        ttk.Entry(dt_frame, textvariable=self.var_time_kw, width=10).pack(
-            side="left", padx=4
-        )
+        self.ent_time = ttk.Entry(dt_frame, textvariable=self.var_time_kw, width=9)
+        self.ent_time.pack(side="left", padx=4)
         ttk.Label(
             tab_flow,
             text="例如：2026-12-27 / 17:00（得一場可唔勾）",
@@ -240,7 +238,7 @@ class AssistantGUI:
             text="※ Cityline 講明短過 3 秒有機會被封鎖，所以最少 4 秒；只撳重試掣唔刷頁，見到驗證碼自動停手。",
             style="Hint.TLabel",
         ).grid(row=15, column=0, columnspan=3, sticky="w", pady=(3, 0))
-        tab_flow.columnconfigure(1, weight=1)
+        tab_flow.columnconfigure(1, weight=1, minsize=250)
 
         # ==================== Tab 2: Step 4 Basket ====================
         tab_basket = ttk.Frame(notebook, padding=12)
